@@ -21,7 +21,7 @@
       sheets_opp: (lang) => `Foto 2 ist das Formular des Gegners${lang === "en" ? " (englische Notation)" : ""}; beide wurden Zug für Zug verglichen.`,
       sheets_cont: "Foto 2 wurde als Fortsetzung gelesen.", photo_n: (n) => `Foto ${n}`,
       white: "Weiß", black: "Schwarz", event: "Turnier", site: "Ort", date: "Datum", round: "Runde", result: "Ergebnis", edit: "ändern",
-      board: "Brett", sheet: "Formular", start: "Anfang", flip: "Brett drehen", show_pgn: "PGN-Text zeigen", hide_pgn: "PGN-Text ausblenden",
+      board: "Brett", sheet: "Formular", start: "Anfang", flip: "Brett drehen", flip_auto: (n) => `Ansicht für Schwarz (${n})`, show_pgn: "PGN-Text zeigen", hide_pgn: "PGN-Text ausblenden",
       old_page: "Alte Ansicht (ohne Brett)", back: "Zurück",
       st_ok: "sicher", st_fixed: "automatisch korrigiert", st_doubtful: "bitte prüfen", st_user: "von dir bestätigt",
       written: "auf dem Formular", fix: "korrigieren",
@@ -58,7 +58,7 @@
       sheets_opp: (lang) => `Фото 2 — бланк соперника${lang === "en" ? " (английская запись)" : ""}; бланки сверены ход за ходом.`,
       sheets_cont: "Фото 2 прочитано как продолжение.", photo_n: (n) => `Фото ${n}`,
       white: "Белые", black: "Чёрные", event: "Турнир", site: "Место", date: "Дата", round: "Тур", result: "Результат", edit: "изменить",
-      board: "Доска", sheet: "Бланк", start: "Начало", flip: "Перевернуть доску", show_pgn: "Показать текст PGN", hide_pgn: "Скрыть текст PGN",
+      board: "Доска", sheet: "Бланк", start: "Начало", flip: "Перевернуть доску", flip_auto: (n) => `Вид за чёрных (${n})`, show_pgn: "Показать текст PGN", hide_pgn: "Скрыть текст PGN",
       old_page: "Старый вид (без доски)", back: "Назад",
       st_ok: "уверенно", st_fixed: "исправлено автоматически", st_doubtful: "проверьте", st_user: "подтверждено вами",
       written: "на бланке", fix: "исправить",
@@ -97,7 +97,7 @@
   let resultUrls = [];   // object URLs of the shown game's photos
   let line = [];         // line[k] = {fen, from, to}: position after k half-moves
   let cur = 0;           // how many half-moves are played on the board
-  let flipped = localGet("v2_flip") === "1";
+  let flipped = false;   // board seen from Black: remembered per game (and "my names", see autoFlip)
   let fixOpen = false;   // the fix box of a "sure" move is opened by hand
   let undoState = null, fixing = false, showPgn = false;
 
@@ -147,6 +147,7 @@
       const v = T[lang][el.dataset.t];
       if (typeof v === "string") el.textContent = v;
     });
+    document.querySelectorAll("[data-tt]").forEach((el) => { el.title = T[lang][el.dataset.tt]; el.setAttribute("aria-label", el.title); });
     document.querySelectorAll(".lang button").forEach((b) => b.classList.toggle("on", b.dataset.lang === lang));
     document.title = t("title");
     $("m-pgn").textContent = showPgn ? t("hide_pgn") : t("show_pgn");
@@ -426,7 +427,7 @@
     resultUrls.forEach((u) => URL.revokeObjectURL(u));
     resultUrls = (g.photos || (g.photo ? [g.photo] : [])).map((b) => URL.createObjectURL(b));
     openResult({ header: g.header, plies: g.plies, pgn: g.pgn, skipped_cells: g.skipped_cells, cells: g.cells || null, layout: g.layout || [],
-      language: g.language || "de" }, resultUrls, g.sheets || []);
+      language: g.language || "de", flip: g.flip }, resultUrls, g.sheets || []);
   }
 
   // ---- Step 3: the game ----
@@ -438,6 +439,7 @@
     showPhotos(urls, sheets);
     setView("board");
     computeLine();
+    setFlip(typeof data.flip === "boolean" ? data.flip : autoFlip(data.header), typeof data.flip !== "boolean");
     const first = state.plies.find((p) => p.status === "doubtful");
     cur = first ? first.ply + 1 : 0;   // start at the first move to check
     renderGame();
@@ -1050,7 +1052,43 @@
     $("m-pgn").textContent = showPgn ? t("hide_pgn") : t("show_pgn");
     if (showPgn) { await currentPgn(); $("pgn").scrollIntoView({ behavior: "smooth", block: "nearest" }); }
   };
-  $("m-flip").onclick = () => { flipped = !flipped; localSet("v2_flip", flipped ? "1" : "0"); renderBoard(); };
+  // ---- Board from Black's side ----
+  // Remembered per game. The page also learns "my names": who the board was turned for.
+  // A later game where such a name plays Black (and not White) opens from Black's side.
+  function normName(n) {
+    if (!n || n === "?") return "";
+    return n.toLowerCase().split(/[^\p{L}]+/u).filter(Boolean).sort().join(" ");
+  }
+  function myNames() { try { return JSON.parse(localGet("my_names") || "[]"); } catch (e) { return []; } }
+  function autoFlip(h) {
+    const mine = myNames(), w = normName(h && h.white), b = normName(h && h.black);
+    return !!b && mine.includes(b) && !mine.includes(w);
+  }
+  let flipToast = null;
+  function setFlip(on, auto) {
+    flipped = !!on;
+    const b = $("flip");
+    b.classList.toggle("on", flipped); b.setAttribute("aria-pressed", String(flipped));
+    const old = document.querySelector(".flip-toast");
+    if (old) old.remove();
+    clearTimeout(flipToast);
+    if (auto && flipped) {
+      const el = document.createElement("div");
+      el.className = "flip-toast";
+      el.textContent = t("flip_auto")(header().black);
+      document.querySelector(".stage").appendChild(el);
+      flipToast = setTimeout(() => el.remove(), 2500);
+    }
+  }
+  $("flip").onclick = () => {
+    setFlip(!flipped, false);
+    renderBoard();
+    updateSaved({ flip: flipped });
+    const h = header(), me = normName(flipped ? h.black : h.white), other = normName(flipped ? h.white : h.black);
+    let mine = myNames().filter((n) => n !== other);
+    if (me && !mine.includes(me)) mine.push(me);
+    localSet("my_names", JSON.stringify(mine.slice(-10)));
+  };
   function flash(msg) {
     const b = $("download"), old = b.textContent;
     b.textContent = msg;

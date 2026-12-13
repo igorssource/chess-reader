@@ -515,24 +515,66 @@
   canvas.className = "board-cv";
   canvas.setAttribute("aria-hidden", "true");
   const ctx2d = canvas.getContext && canvas.getContext("2d");
-  const pieceImg = {};
-  let boardDraw = null;   // last drawn position, to redraw after a resize or when a piece picture has loaded
-  if (ctx2d) {
-    board.insertBefore(canvas, board.firstChild);
-    board.classList.add("cv");
+  // Pieces are drawn as vector shapes (the cburnett SVG paths from pieces.css), not as pictures:
+  // Samsung Internet's dark mode also greys out pictures drawn on a canvas, but not plain fills.
+  const pieceShapes = {};
+  let boardDraw = null;   // last drawn position, to redraw after a resize
+  function svgShapes(svgText) {
+    const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
+    const out = [];
+    (function walk(el, inh) {
+      const st = Object.assign({}, inh);
+      for (const a of ["fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "fill-rule"]) {
+        if (el.hasAttribute(a)) st[a] = el.getAttribute(a);
+      }
+      (el.getAttribute("style") || "").split(";").forEach((d) => {
+        const kv = d.split(":"); if (kv.length === 2) st[kv[0].trim()] = kv[1].trim();
+      });
+      const tf = (el.getAttribute("transform") || "").match(/matrix\(([^)]*)\)/);
+      const tag = el.tagName;
+      if (tag === "path" || tag === "circle") {
+        let path;
+        if (tag === "path") path = new Path2D(el.getAttribute("d"));
+        else { path = new Path2D(); const cx = +el.getAttribute("cx"), cy = +el.getAttribute("cy"), r = +el.getAttribute("r");
+          path.moveTo(cx + r, cy); path.arc(cx, cy, r, 0, Math.PI * 2); }
+        out.push({ path, st, m: tf ? tf[1].split(/[ ,]+/).map(Number) : null });
+      }
+      for (const ch of el.children) walk(ch, st);
+    })(doc.documentElement, { fill: "#000", stroke: "none", "stroke-width": "1" });
+    return out;
+  }
+  function drawPiece(g, shapes, x, y, q) {
+    g.save();
+    g.translate(x, y); g.scale(q / 45, q / 45);
+    for (const s of shapes) {
+      g.save();
+      if (s.m) g.transform(s.m[0], s.m[1], s.m[2], s.m[3], s.m[4], s.m[5]);
+      const st = s.st;
+      if (st.fill && st.fill !== "none") { g.fillStyle = st.fill; g.fill(s.path, st["fill-rule"] === "evenodd" ? "evenodd" : "nonzero"); }
+      if (st.stroke && st.stroke !== "none") {
+        g.strokeStyle = st.stroke; g.lineWidth = +st["stroke-width"] || 1;
+        g.lineCap = st["stroke-linecap"] || "butt"; g.lineJoin = st["stroke-linejoin"] || "miter";
+        g.stroke(s.path);
+      }
+      g.restore();
+    }
+    g.restore();
+  }
+  if (ctx2d && window.Path2D && window.DOMParser) {
     const probe = document.createElement("span");
     probe.style.display = "none";
     document.body.appendChild(probe);
     for (const c of "wb") for (const k of "KQRBNP") {
       probe.className = "pc pc-" + c + k;
-      const m = getComputedStyle(probe).backgroundImage.match(/^url\(["']?(.*?)["']?\)$/);
+      const m = getComputedStyle(probe).backgroundImage.match(/^url\(["']?data:image\/svg\+xml,(.*?)["']?\)$/);
       if (!m) continue;
-      const img = new Image();
-      img.onload = () => { if (boardDraw) paintBoard(); };
-      img.src = m[1];
-      pieceImg[c + k] = img;
+      try { pieceShapes[c + k] = svgShapes(decodeURIComponent(m[1]).replace(/\\"/g, '"')); } catch (e) { /* skip */ }
     }
     probe.remove();
+    if (Object.keys(pieceShapes).length === 12) {   // otherwise keep the plain CSS board
+      board.insertBefore(canvas, board.firstChild);
+      board.classList.add("cv");
+    }
     if (window.ResizeObserver) new ResizeObserver(() => { if (boardDraw) paintBoard(); }).observe(board);
   }
   function paintBoard() {
@@ -549,8 +591,8 @@
       g.fillStyle = s.dark ? BOARD_COLORS.dark : BOARD_COLORS.light;
       g.fillRect(x, y, q + 0.5, q + 0.5);
       if (s.hl) { g.fillStyle = s.bad ? BOARD_COLORS.bad : BOARD_COLORS.hl; g.fillRect(x, y, q + 0.5, q + 0.5); }
-      const img = s.pc && pieceImg[s.pc];
-      if (img && img.complete && img.naturalWidth) g.drawImage(img, x, y, q, q);
+      const shapes = s.pc && pieceShapes[s.pc];
+      if (shapes) drawPiece(g, shapes, x, y, q);
       g.fillStyle = s.dark ? BOARD_COLORS.light : BOARD_COLORS.dark;
       const pad = Math.max(2, q * 0.04);
       if (s.rank) { g.textAlign = "left"; g.fillText(s.rank, x + pad, y + pad); }
@@ -583,7 +625,7 @@
         file: vr === 7 ? "abcdefgh"[c] : "", rank: vc === 0 ? String(8 - r) : "" });
     }
     boardDraw = draw;
-    if (ctx2d) paintBoard();
+    if (board.classList.contains("cv")) paintBoard();
   }
 
   function moveNo(p) { return Math.floor(p.ply / 2) + 1 + (p.ply % 2 ? "… " : ". "); }

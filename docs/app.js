@@ -504,12 +504,66 @@
     board.appendChild(d);
     squares.push(d);
   }
+
+  // The picture of the board is painted on a canvas under the 64 squares (the squares stay for taps).
+  // Reason: phone browsers with a "dark mode for websites" (Samsung Internet, Chrome) repaint
+  // ordinary page colours and SVG pieces: the board turned maroon and white/black pieces both grey.
+  // Canvas pixels are left alone, so the board looks classic in every theme.
+  // If the canvas cannot be used, the squares show the same picture with CSS as before.
+  const BOARD_COLORS = { light: "#f0d9b5", dark: "#b58863", hl: "rgba(255, 214, 0, .45)", bad: "rgba(229, 57, 53, .5)" };
+  const canvas = document.createElement("canvas");
+  canvas.className = "board-cv";
+  canvas.setAttribute("aria-hidden", "true");
+  const ctx2d = canvas.getContext && canvas.getContext("2d");
+  const pieceImg = {};
+  let boardDraw = null;   // last drawn position, to redraw after a resize or when a piece picture has loaded
+  if (ctx2d) {
+    board.insertBefore(canvas, board.firstChild);
+    board.classList.add("cv");
+    const probe = document.createElement("span");
+    probe.style.display = "none";
+    document.body.appendChild(probe);
+    for (const c of "wb") for (const k of "KQRBNP") {
+      probe.className = "pc pc-" + c + k;
+      const m = getComputedStyle(probe).backgroundImage.match(/^url\(["']?(.*?)["']?\)$/);
+      if (!m) continue;
+      const img = new Image();
+      img.onload = () => { if (boardDraw) paintBoard(); };
+      img.src = m[1];
+      pieceImg[c + k] = img;
+    }
+    probe.remove();
+    if (window.ResizeObserver) new ResizeObserver(() => { if (boardDraw) paintBoard(); }).observe(board);
+  }
+  function paintBoard() {
+    const size = board.clientWidth;
+    if (!size || !boardDraw) return;
+    const px = Math.round(size * (window.devicePixelRatio || 1));
+    if (canvas.width !== px) { canvas.width = px; canvas.height = px; }
+    const q = px / 8, g = ctx2d;
+    g.clearRect(0, 0, px, px);
+    g.textBaseline = "top";
+    g.font = "700 " + Math.max(9, Math.round(q * 0.2)) + "px system-ui, sans-serif";
+    boardDraw.forEach((s, i) => {
+      const x = (i % 8) * q, y = Math.floor(i / 8) * q;
+      g.fillStyle = s.dark ? BOARD_COLORS.dark : BOARD_COLORS.light;
+      g.fillRect(x, y, q + 0.5, q + 0.5);
+      if (s.hl) { g.fillStyle = s.bad ? BOARD_COLORS.bad : BOARD_COLORS.hl; g.fillRect(x, y, q + 0.5, q + 0.5); }
+      const img = s.pc && pieceImg[s.pc];
+      if (img && img.complete && img.naturalWidth) g.drawImage(img, x, y, q, q);
+      g.fillStyle = s.dark ? BOARD_COLORS.light : BOARD_COLORS.dark;
+      const pad = Math.max(2, q * 0.04);
+      if (s.rank) { g.textAlign = "left"; g.fillText(s.rank, x + pad, y + pad); }
+      if (s.file) { g.textAlign = "right"; g.textBaseline = "bottom"; g.fillText(s.file, x + q - pad, y + q - pad); g.textBaseline = "top"; }
+    });
+  }
   function renderBoard() {
     const pos = line[cur] || line[0];
     const rows = pos.fen.split(" ")[0].split("/");
     const grid = rows.map((r) => r.replace(/\d/g, (n) => ".".repeat(+n)));   // grid[0] = rank 8
     const ply = cur > 0 ? state.plies[cur - 1] : null;
     const bad = ply && ply.status === "doubtful";
+    const draw = [];
     for (let i = 0; i < 64; i++) {
       const vr = Math.floor(i / 8), vc = i % 8;               // place on screen
       const r = flipped ? 7 - vr : vr, c = flipped ? 7 - vc : vc;   // place on the board (r 0 = rank 8)
@@ -525,7 +579,11 @@
       if (vc === 0) co += `<span class="co r">${8 - r}</span>`;
       sq.querySelectorAll(".co").forEach((x) => x.remove());
       if (co) sq.insertAdjacentHTML("beforeend", co);
+      draw.push({ dark: (r + c) % 2 === 1, hl, bad: hl && bad, pc: ch === "." ? "" : (ch === ch.toUpperCase() ? "w" : "b") + ch.toUpperCase(),
+        file: vr === 7 ? "abcdefgh"[c] : "", rank: vc === 0 ? String(8 - r) : "" });
     }
+    boardDraw = draw;
+    if (ctx2d) paintBoard();
   }
 
   function moveNo(p) { return Math.floor(p.ply / 2) + 1 + (p.ply % 2 ? "… " : ". "); }

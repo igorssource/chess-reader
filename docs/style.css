@@ -1,10 +1,11 @@
 /* Variant 2: phone first. One screen = board + arrows + what was written; the rest below or in the menu. */
 :root {
+  color-scheme: light dark;
   --bg: #f3f1ea; --card: #fff; --text: #1d1d1b; --muted: #6b6b66; --line: #e3e1da;
   --accent: #1f5f8b; --accent-2: #174a6d; --accent-soft: #e4eef5;
   --ok: #2e7d32; --ok-bg: #e7f3e8; --fix: #8a6d00; --fix-bg: #fff4cc;
   --bad: #b3261e; --bad-bg: #fde7e5;
-  --light: #eedcb8; --dark: #b58863; --hl: rgba(255, 214, 0, .45); --hl-bad: rgba(229, 57, 53, .45);
+  --light: #f0d9b5; --dark: #b58863; --hl: rgba(255, 214, 0, .45); --hl-bad: rgba(229, 57, 53, .5);
   --shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.05);
 }
 @media (prefers-color-scheme: dark) {
@@ -101,6 +102,13 @@ main { max-width: 1040px; margin: 0 auto; padding: 12px 12px 20px; }
 .stage { position: relative; width: 100%; aspect-ratio: 1 / 1; }
 .board { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr);
   border-radius: 6px; overflow: hidden; box-shadow: var(--shadow); touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+/* Classic wooden board in every theme. 'only light' stops phone browsers (Samsung Internet,
+   Chrome "dark mode for web pages") from repainting squares and pieces in dark colours. */
+.board { color-scheme: only light; forced-color-adjust: none; }
+/* With the canvas (app.js paintBoard) the squares are only transparent tap areas on top of it. */
+.board-cv { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.board.cv .sq { background: none !important; }
+.board.cv .sq::before, .board.cv .sq .pc, .board.cv .sq .co { display: none; }
 .sq { position: relative; background-size: 100% 100%; background-repeat: no-repeat; }
 .sq.l { background-color: var(--light); }
 .sq.d { background-color: var(--dark); }
